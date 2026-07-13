@@ -38,6 +38,7 @@ yarn-error.log*
 
 # eve
 .eve/
+.output/
 .workflow-data/
 
 # typescript
