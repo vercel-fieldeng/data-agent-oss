@@ -16,6 +16,9 @@ importers:
       '@base-ui/react':
         specifier: ^1.6.0
         version: 1.6.0(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@neondatabase/serverless':
+        specifier: ^1.1.0
+        version: 1.1.0
       '@streamdown/cjk':
         specifier: ^1.0.3
         version: 1.0.3(@types/mdast@4.0.4)(micromark-util-types@2.0.2)(micromark@4.0.2)(react@19.2.7)(unified@11.0.5)
@@ -30,7 +33,7 @@ importers:
         version: 1.0.2(react@19.2.7)
       '@vercel/connect':
         specifier: 0.3.2
-        version: 0.3.2(ai@7.0.23(zod@4.4.3))(eve@0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0))
+        version: 0.3.2(ai@7.0.23(zod@4.4.3))(eve@0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0)(microsandbox@0.6.6))
       ai:
         specifier: ^7.0.23
         version: 7.0.23(zod@4.4.3)
@@ -45,7 +48,7 @@ importers:
         version: 1.1.1(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       eve:
         specifier: ^0.23.0
-        version: 0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0)
+        version: 0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0)(microsandbox@0.6.6)
       lucide-react:
         specifier: ^1.24.0
         version: 1.24.0(react@19.2.7)
@@ -101,6 +104,9 @@ importers:
       eslint-config-next:
         specifier: 16.2.10
         version: 16.2.10(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3)
+      microsandbox:
+        specifier: ^0.6.6
+        version: 0.6.6
       tailwindcss:
         specifier: ^4.3.2
         version: 4.3.2
@@ -600,6 +606,10 @@ packages:
       '@emnapi/core': ^1.7.1
       '@emnapi/runtime': ^1.7.1
 
+  '@neondatabase/serverless@1.1.0':
+    resolution: {integrity: sha512-r3ZZhRjEcfEdKIZnoB1RusNgvHuaBRqfCzV4Gi+5A9yUX0S4HTws/ASWqt13wL4y4I+0rqsWGdA2w7EQXHi3+Q==}
+    engines: {node: '>=19.0.0'}
+
   '@next/env@16.2.10':
     resolution: {integrity: sha512-zLPxg9M0MEHmygpj5OuxjQ+vHMiy/K7cSp74G8ecYolmgUWw0RwN02tF56npup/+qaI8JB97hQgS/r2Hb6QwVA==}
 
@@ -990,6 +1000,38 @@ packages:
     resolution: {integrity: sha512-Fr/4sBWnAeSnxM3PcrV/+DiZe5oPMq9gOkUIAH7ZauJeuwrZ/DVzD4g0zlav6AH0axh2m/sOfrfLtY5aLT7niw==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
+
+  '@superradcompany/microsandbox-darwin-arm64@0.6.6':
+    resolution: {integrity: sha512-rw7cg0G9mj1c9/14K/K6PMg78H11rGRA5tDzRbx67kAeoKWpAJnFsIYLvOCHcD+6aM0Xdxote90FVVlt1Kknjw==}
+    engines: {node: '>= 22'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@superradcompany/microsandbox-linux-arm64-gnu@0.6.6':
+    resolution: {integrity: sha512-y4CdSPkSOtCwBNbG8Yhkahxg9yh/jpp4cBMOItCOj0JshU7luE2r4+6ceIrPNAkb8sF0fX7tNTXMDK4fJA8iFA==}
+    engines: {node: '>= 22'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@superradcompany/microsandbox-linux-x64-gnu@0.6.6':
+    resolution: {integrity: sha512-9yo6/G454L8ebzZP1qMxjIXRD3zJqQ68w2p9Ust7B7MOj5hr+VyuVZ0kYjSJAc4GSI0fno2xQe5z2tp5ynk78A==}
+    engines: {node: '>= 22'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@superradcompany/microsandbox-win32-arm64-msvc@0.6.6':
+    resolution: {integrity: sha512-q22t1DVlB8FR90adjBxTf0i//f3yzm7QYsKbsar29zoUAHC/24h6R4LE6YfIDWtPKB8jvTSpCeMehFoyXyLN1Q==}
+    engines: {node: '>= 22'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@superradcompany/microsandbox-win32-x64-msvc@0.6.6':
+    resolution: {integrity: sha512-m2ir3DNw+Sc7i2DEg1kgY9bFmFHCFt2KamnXzJMUL9qtkE2n11GqIUhQJtKXwcWyM7nH0AxooMmnbx7UDMG8Ww==}
+    engines: {node: '>= 22'}
+    cpu: [x64]
+    os: [win32]
 
   '@swc/helpers@0.5.15':
     resolution: {integrity: sha512-JQ5TuMi45Owi4/BIMAJBoSQoOJu12oOk/gADqlcUL9JEdHB8vyjUSsxqeNXnmXHjYKMi2WcYtezGEEhqUI/E2g==}
@@ -3375,6 +3417,11 @@ packages:
     resolution: {integrity: sha512-PXwfBhYu0hBCPw8Dn0E+WDYb7af3dSLVWKi3HGv84IdF4TyFoC0ysxFd0Goxw7nSv4T/PzEJQxsYsEiFCKo2BA==}
     engines: {node: '>=8.6'}
 
+  microsandbox@0.6.6:
+    resolution: {integrity: sha512-KF1HcZH61qw3QUEDQouIbtaS6LcrKIYf5fJOyauje+8sqzUcjcMZVqwngligNhEyLCH1+TtHnZbIOp9Ndf7k7g==}
+    engines: {node: '>= 22'}
+    hasBin: true
+
   mime-db@1.54.0:
     resolution: {integrity: sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==}
     engines: {node: '>= 0.6'}
@@ -5085,6 +5132,8 @@ snapshots:
       '@tybys/wasm-util': 0.10.3
     optional: true
 
+  '@neondatabase/serverless@1.1.0': {}
+
   '@next/env@16.2.10': {}
 
   '@next/eslint-plugin-next@16.2.10':
@@ -5389,6 +5438,21 @@ snapshots:
     dependencies:
       mermaid: 11.16.0
       react: 19.2.7
+
+  '@superradcompany/microsandbox-darwin-arm64@0.6.6':
+    optional: true
+
+  '@superradcompany/microsandbox-linux-arm64-gnu@0.6.6':
+    optional: true
+
+  '@superradcompany/microsandbox-linux-x64-gnu@0.6.6':
+    optional: true
+
+  '@superradcompany/microsandbox-win32-arm64-msvc@0.6.6':
+    optional: true
+
+  '@superradcompany/microsandbox-win32-x64-msvc@0.6.6':
+    optional: true
 
   '@swc/helpers@0.5.15':
     dependencies:
@@ -5817,12 +5881,12 @@ snapshots:
     dependencies:
       execa: 5.1.1
 
-  '@vercel/connect@0.3.2(ai@7.0.23(zod@4.4.3))(eve@0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0))':
+  '@vercel/connect@0.3.2(ai@7.0.23(zod@4.4.3))(eve@0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0)(microsandbox@0.6.6))':
     dependencies:
       '@vercel/oidc': 3.8.0
     optionalDependencies:
       ai: 7.0.23(zod@4.4.3)
-      eve: 0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0)
+      eve: 0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0)(microsandbox@0.6.6)
 
   '@vercel/oidc@3.2.0': {}
 
@@ -6831,10 +6895,12 @@ snapshots:
 
   etag@1.8.1: {}
 
-  eve@0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0):
+  eve@0.23.0(ai@7.0.23(zod@4.4.3))(dotenv@17.4.2)(jiti@2.7.0)(microsandbox@0.6.6):
     dependencies:
       ai: 7.0.23(zod@4.4.3)
       nitro: 3.0.260610-beta(dotenv@17.4.2)(jiti@2.7.0)
+    optionalDependencies:
+      microsandbox: 0.6.6
     transitivePeerDependencies:
       - '@azure/app-configuration'
       - '@azure/cosmos'
@@ -8163,6 +8229,14 @@ snapshots:
     dependencies:
       braces: 3.0.3
       picomatch: 2.3.2
+
+  microsandbox@0.6.6:
+    optionalDependencies:
+      '@superradcompany/microsandbox-darwin-arm64': 0.6.6
+      '@superradcompany/microsandbox-linux-arm64-gnu': 0.6.6
+      '@superradcompany/microsandbox-linux-x64-gnu': 0.6.6
+      '@superradcompany/microsandbox-win32-arm64-msvc': 0.6.6
+      '@superradcompany/microsandbox-win32-x64-msvc': 0.6.6
 
   mime-db@1.54.0: {}
 

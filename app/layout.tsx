@@ -14,8 +14,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "eve chat",
-  description: "A simple chat interface backed by an eve agent",
+  title: "Data Agent — AI business analyst",
+  description: "Ask plain-English questions of a realistic SaaS warehouse with Data Agent, an Eve-powered data analyst.",
 };
 
 export default function RootLayout({
