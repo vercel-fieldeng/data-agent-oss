@@ -128,3 +128,11 @@
     @apply font-sans;
   }
 }
+
+::selection {
+  background: color-mix(in oklab, currentColor 16%, transparent);
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
