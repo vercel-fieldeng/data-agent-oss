@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { neon } from "@neondatabase/serverless";
 
 export const DATA_SNAPSHOT_DATE = "2026-06-30";
 export const DATABASE_VERSION = "compass-seed-v2";
@@ -189,10 +190,66 @@ CREATE INDEX idx_touches_customer ON campaign_touches(customer_id);
 CREATE INDEX idx_nps_customer_date ON nps_responses(customer_id, response_date);
 `;
 
-type QueryValue = null | number | string;
+type QueryValue = unknown;
 type QueryRow = Record<string, QueryValue>;
 
+type SeedTable = {
+  readonly name: string;
+  readonly columns: string;
+};
+
+const ANALYTICS_SCHEMA = "analytics";
+const NEON_DATABASE_VERSION = `${DATABASE_VERSION}-neon-v1`;
+const ANALYTICS_TABLE_ORDER = [
+  "customers",
+  "employees",
+  "plans",
+  "product_features",
+  "marketing_campaigns",
+  "workspaces",
+  "workspace_members",
+  "customer_contacts",
+  "subscriptions",
+  "contracts",
+  "invoices",
+  "credit_notes",
+  "payments",
+  "support_tickets",
+  "usage_events",
+  "feature_usage_daily",
+  "deals",
+  "campaign_touches",
+  "nps_responses",
+  "churn_events",
+] as const;
+
+const SEED_TABLES: readonly SeedTable[] = [
+  { name: "customers", columns: "id INTEGER, name TEXT, segment TEXT, signed_up_at TEXT, region TEXT" },
+  { name: "employees", columns: "id INTEGER, name TEXT, role TEXT, team TEXT" },
+  { name: "plans", columns: "id INTEGER, name TEXT, monthly_price DOUBLE PRECISION, tier INTEGER" },
+  { name: "product_features", columns: "id INTEGER, name TEXT, product_area TEXT, launched_at TEXT, is_core INTEGER" },
+  { name: "marketing_campaigns", columns: "id INTEGER, name TEXT, channel TEXT, started_at TEXT, spend DOUBLE PRECISION" },
+  { name: "workspaces", columns: "id INTEGER, customer_id INTEGER, name TEXT, created_at TEXT, status TEXT" },
+  { name: "workspace_members", columns: "id INTEGER, workspace_id INTEGER, member_role TEXT, joined_at TEXT, last_active_at TEXT, status TEXT" },
+  { name: "customer_contacts", columns: "id INTEGER, customer_id INTEGER, name TEXT, email TEXT, title TEXT, contact_type TEXT, is_primary INTEGER, created_at TEXT" },
+  { name: "subscriptions", columns: "id INTEGER, customer_id INTEGER, plan_id INTEGER, status TEXT, started_at TEXT, canceled_at TEXT" },
+  { name: "contracts", columns: "id INTEGER, customer_id INTEGER, subscription_id INTEGER, contract_start TEXT, contract_end TEXT, billing_period TEXT, seats INTEGER, discount_percent DOUBLE PRECISION" },
+  { name: "invoices", columns: "id INTEGER, subscription_id INTEGER, amount DOUBLE PRECISION, issued_at TEXT, due_at TEXT" },
+  { name: "credit_notes", columns: "id INTEGER, invoice_id INTEGER, amount DOUBLE PRECISION, reason TEXT, issued_at TEXT" },
+  { name: "payments", columns: "id INTEGER, invoice_id INTEGER, amount DOUBLE PRECISION, paid_at TEXT, method TEXT" },
+  { name: "support_tickets", columns: "id INTEGER, customer_id INTEGER, opened_at TEXT, closed_at TEXT, category TEXT, priority TEXT" },
+  { name: "usage_events", columns: "id INTEGER, customer_id INTEGER, event_type TEXT, occurred_at TEXT" },
+  { name: "feature_usage_daily", columns: "id INTEGER, workspace_id INTEGER, feature_id INTEGER, usage_date TEXT, active_members INTEGER, event_count INTEGER" },
+  { name: "deals", columns: "id INTEGER, customer_id INTEGER, rep_id INTEGER, stage TEXT, amount DOUBLE PRECISION, closed_at TEXT" },
+  { name: "campaign_touches", columns: "id INTEGER, campaign_id INTEGER, customer_id INTEGER, touched_at TEXT" },
+  { name: "nps_responses", columns: "id INTEGER, customer_id INTEGER, score INTEGER, response_date TEXT, comment_category TEXT" },
+  { name: "churn_events", columns: "id INTEGER, subscription_id INTEGER, reason TEXT, occurred_at TEXT" },
+] as const;
+
 let database: DatabaseSync | undefined;
+let neonInitialization:
+  | Promise<{ readonly tableCount: number; readonly rowCount: number; readonly version: string }>
+  | undefined;
 
 export function getDatabase(): DatabaseSync {
   database ??= createSeededDatabase(":memory:");
@@ -212,26 +269,56 @@ export function createDatabaseImage(): Uint8Array {
   }
 }
 
-export function runReadOnlyQuery(sql: string, rowLimit = 250) {
-  const statement = getDatabase().prepare(assertReadOnlySql(sql));
-  const columns = statement.columns().map((column) => column.name);
-  const rows: QueryRow[] = [];
-  let truncated = false;
-
-  for (const rawRow of statement.iterate() as Iterable<Record<string, SQLOutputValue>>) {
-    if (rows.length === rowLimit) {
-      truncated = true;
-      break;
-    }
-
-    rows.push(
-      Object.fromEntries(
-        Object.entries(rawRow).map(([key, value]) => [key, toJsonValue(value)]),
-      ),
-    );
+export async function ensureAnalyticsDatabase(): Promise<{
+  readonly tableCount: number;
+  readonly rowCount: number;
+  readonly version: string;
+}> {
+  if (!neonInitialization) {
+    neonInitialization = initializeAnalyticsDatabase().catch((error) => {
+      neonInitialization = undefined;
+      throw error;
+    });
   }
 
-  return { columns, rows, rowCount: rows.length, truncated };
+  return neonInitialization;
+}
+
+export async function runReadOnlyQuery(sql: string, rowLimit = 250) {
+  await ensureAnalyticsDatabase();
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error("DATABASE_URL is not configured.");
+
+  const query = assertReadOnlySql(sql);
+  const limitedQuery = /^EXPLAIN\b/i.test(query)
+    ? query
+    : `SELECT * FROM (${query}) AS data_agent_query LIMIT ${rowLimit + 1}`;
+  const neonSql = neon(connectionString);
+  const results = await neonSql.transaction(
+    (transaction) => [
+      transaction`SET LOCAL search_path TO analytics, pg_catalog`,
+      transaction`SET LOCAL statement_timeout = '8000ms'`,
+      transaction.query(limitedQuery),
+    ],
+    { fullResults: true, readOnly: true },
+  );
+  const result = results[2];
+  if (!result) throw new Error("The analytics query returned no result.");
+
+  const allRows = result.rows as Record<string, unknown>[];
+  const truncated = allRows.length > rowLimit;
+  const rows: QueryRow[] = allRows.slice(0, rowLimit).map((row) =>
+    Object.fromEntries(
+      Object.entries(row).map(([key, value]) => [key, toJsonValue(value)]),
+    ),
+  );
+
+  return {
+    columns: result.fields.map((field) => field.name),
+    rows,
+    rowCount: rows.length,
+    truncated,
+  };
 }
 
 export function assertReadOnlySql(sql: string): string {
@@ -248,14 +335,135 @@ export function assertReadOnlySql(sql: string): string {
   if (withoutComments.includes(";")) {
     throw new Error("Only one SQL statement is allowed.");
   }
-  if (!/^(SELECT|WITH|EXPLAIN\s+QUERY\s+PLAN|PRAGMA\s+(table_info|table_xinfo|foreign_key_list|index_list)\s*\()/i.test(withoutComments)) {
-    throw new Error("Only SELECT, WITH, EXPLAIN QUERY PLAN, and schema-inspection PRAGMA statements are allowed.");
+  if (!/^(SELECT|WITH|EXPLAIN\s+(SELECT|WITH)\b)/i.test(withoutComments)) {
+    throw new Error("Only SELECT, WITH, and EXPLAIN SELECT statements are allowed.");
   }
-  if (/\b(ATTACH|ALTER|CREATE|DELETE|DETACH|DROP|INSERT|REINDEX|REPLACE|TRUNCATE|UPDATE|VACUUM)\b/i.test(withoutComments)) {
+  if (/\b(ALTER|ANALYZE|CALL|COMMENT|COPY|CREATE|DELETE|DO|DROP|GRANT|INSERT|LOCK|MERGE|REFRESH|REINDEX|REPLACE|REVOKE|SET|TRUNCATE|UPDATE|VACUUM)\b/i.test(withoutComments)) {
     throw new Error("The analytics database is read-only.");
+  }
+  if (/\b(public|information_schema|pg_catalog|pg_toast)\s*\./i.test(withoutComments) || /\bcompass_(chats|conversations|messages)\b/i.test(withoutComments)) {
+    throw new Error("Only the isolated analytics schema is available to this tool.");
+  }
+  if (/\b(pg_sleep|pg_read_file|pg_read_binary_file|pg_ls_dir|dblink)\s*\(/i.test(withoutComments)) {
+    throw new Error("That database function is not available to this tool.");
   }
 
   return withoutComments;
+}
+
+async function initializeAnalyticsDatabase() {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error("DATABASE_URL is required for the Neon analytics warehouse.");
+  }
+
+  const sql = neon(connectionString);
+  for (const statement of postgresSchemaStatements()) {
+    await sql.query(statement);
+  }
+  await sql`
+    CREATE TABLE IF NOT EXISTS analytics.compass_seed_metadata (
+      dataset TEXT PRIMARY KEY,
+      version TEXT NOT NULL,
+      table_count INTEGER NOT NULL,
+      row_count INTEGER NOT NULL,
+      seeded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+
+  const metadata = await sql.query(
+    `SELECT version, table_count, row_count
+     FROM analytics.compass_seed_metadata
+     WHERE dataset = $1`,
+    ["compass"],
+  ) as Array<{ version: string; table_count: number; row_count: number }>;
+  const current = metadata[0];
+  if (current?.version === NEON_DATABASE_VERSION) {
+    return {
+      version: current.version,
+      tableCount: Number(current.table_count),
+      rowCount: Number(current.row_count),
+    };
+  }
+
+  let rowCount = 0;
+  for (const table of SEED_TABLES) {
+    const rows = seedRows(table.name);
+    rowCount += rows.length;
+    if (rows.length === 0) continue;
+    await sql.query(
+      `INSERT INTO analytics.${table.name}
+       SELECT seed.*
+       FROM jsonb_to_recordset($1::jsonb) AS seed(${table.columns})
+       ON CONFLICT (id) DO NOTHING`,
+      [JSON.stringify(rows)],
+    );
+  }
+
+  await sql.query(
+    `INSERT INTO analytics.compass_seed_metadata (
+       dataset, version, table_count, row_count, seeded_at
+     ) VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (dataset) DO UPDATE SET
+       version = EXCLUDED.version,
+       table_count = EXCLUDED.table_count,
+       row_count = EXCLUDED.row_count,
+       seeded_at = NOW()`,
+    ["compass", NEON_DATABASE_VERSION, SEED_TABLES.length, rowCount],
+  );
+
+  return { version: NEON_DATABASE_VERSION, tableCount: SEED_TABLES.length, rowCount };
+}
+
+function postgresSchemaStatements(): readonly string[] {
+  const statements = SCHEMA_SQL.split(";")
+    .map((statement) => statement.trim())
+    .filter(Boolean);
+  const tables = new Map<string, string>();
+  const indexes: string[] = [];
+
+  for (const statement of statements) {
+    const tableName = /^CREATE TABLE\s+([a-z_]+)/i.exec(statement)?.[1];
+    if (tableName) {
+      tables.set(tableName, qualifyAnalyticsStatement(statement));
+    } else if (/^CREATE INDEX\b/i.test(statement)) {
+      indexes.push(qualifyAnalyticsStatement(statement));
+    }
+  }
+
+  return [
+    `CREATE SCHEMA IF NOT EXISTS ${ANALYTICS_SCHEMA}`,
+    ...ANALYTICS_TABLE_ORDER.map((name) => {
+      const statement = tables.get(name);
+      if (!statement) throw new Error(`Missing analytics table definition: ${name}`);
+      return statement;
+    }),
+    ...indexes,
+  ];
+}
+
+function qualifyAnalyticsStatement(statement: string): string {
+  if (/^CREATE TABLE\b/i.test(statement)) {
+    return statement
+      .replace(/^CREATE TABLE\s+([a-z_]+)/i, "CREATE TABLE IF NOT EXISTS analytics.$1")
+      .replace(/REFERENCES\s+([a-z_]+)/gi, "REFERENCES analytics.$1");
+  }
+
+  return statement
+    .replace(/^CREATE INDEX\s+/i, "CREATE INDEX IF NOT EXISTS ")
+    .replace(/\bON\s+([a-z_]+)/i, "ON analytics.$1");
+}
+
+function seedRows(tableName: string): readonly QueryRow[] {
+  const rows = getDatabase().prepare(`SELECT * FROM ${tableName}`).all() as Record<
+    string,
+    SQLOutputValue
+  >[];
+  return rows.map((row) =>
+    Object.fromEntries(
+      Object.entries(row).map(([key, value]) => [key, toJsonValue(value)]),
+    ),
+  );
 }
 
 function createSeededDatabase(path: string, queryOnly = true): DatabaseSync {
@@ -615,7 +823,8 @@ function seedDatabase(db: DatabaseSync) {
   }
 }
 
-function toJsonValue(value: SQLOutputValue): QueryValue {
+function toJsonValue(value: unknown): QueryValue {
+  if (value instanceof Date) return value.toISOString();
   if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
   if (typeof value === "bigint") return value.toString();
   return value;

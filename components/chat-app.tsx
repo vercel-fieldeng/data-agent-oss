@@ -12,6 +12,7 @@ import {
   ArrowUpIcon,
   BookOpenIcon,
   ChevronDownIcon,
+  Code2Icon,
   DatabaseIcon,
   FileTextIcon,
   LoaderCircleIcon,
@@ -20,8 +21,10 @@ import {
   SquarePenIcon,
   SquareIcon,
   SquareTerminalIcon,
+  Trash2Icon,
   XIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -30,6 +33,7 @@ import {
   ConversationContent,
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
+import { WorkspaceSwitcher } from "@/components/workspace-switcher";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import {
   PromptInput,
@@ -38,10 +42,18 @@ import {
   type PromptInputMessage,
 } from "@/components/ai-elements/prompt-input";
 import { Shimmer } from "@/components/ai-elements/shimmer";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { InputGroupAddon } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
-import { DataExplorer } from "@/components/data-explorer";
 import type { ChatListResponse, ChatSummary, SavedChat } from "@/lib/chat-types";
 import { cn } from "@/lib/utils";
 
@@ -55,6 +67,8 @@ const STARTERS = [
   "Compare enterprise win rate and ACV by sales rep.",
   "Build a weekly business health brief for leadership.",
 ] as const;
+
+const MAX_RECENT_CHATS = 15;
 
 type AgentInputResponse = {
   readonly requestId: string;
@@ -75,7 +89,6 @@ type PersistenceUpdate = {
 export function ChatApp() {
   const pathname = usePathname();
   const routeChatId = chatIdFromPathname(pathname);
-  const [workspace, setWorkspace] = useState<"chat" | "data">("chat");
   const [activeChat, setActiveChat] = useState<ChatThread | undefined>(() =>
     routeChatId ? undefined : createDraft(),
   );
@@ -84,6 +97,9 @@ export function ChatApp() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [chatLoadError, setChatLoadError] = useState<string>();
+  const [chatToDelete, setChatToDelete] = useState<ChatSummary>();
+  const [deleteChatError, setDeleteChatError] = useState<string>();
+  const [isDeletingChat, setIsDeletingChat] = useState(false);
   const activeChatRef = useRef(activeChat);
 
   useEffect(() => {
@@ -100,7 +116,7 @@ export function ChatApp() {
         const payload = (await response.json()) as ChatListResponse;
         if (cancelled) return;
 
-        setChats(payload.chats);
+        setChats(payload.chats.slice(0, MAX_RECENT_CHATS));
         setHistoryMode(payload.persistence);
       } catch {
         // The current chat remains usable if history cannot be reached.
@@ -205,7 +221,12 @@ export function ChatApp() {
   const handleCreated = useCallback(
     (summary: ChatSummary, persistence: "neon" | "disabled") => {
       setHistoryMode(persistence);
-      setChats((current) => [summary, ...current.filter((chat) => chat.id !== summary.id)]);
+      setChats((current) =>
+        [summary, ...current.filter((chat) => chat.id !== summary.id)].slice(
+          0,
+          MAX_RECENT_CHATS,
+        ),
+      );
       setActiveChat((current) =>
         current?.id === summary.id
           ? { ...current, ...summary, persisted: true }
@@ -216,11 +237,50 @@ export function ChatApp() {
   );
 
   const handleUpdated = useCallback((summary: ChatSummary) => {
-    setChats((current) => [summary, ...current.filter((chat) => chat.id !== summary.id)]);
+    setChats((current) =>
+      [summary, ...current.filter((chat) => chat.id !== summary.id)].slice(
+        0,
+        MAX_RECENT_CHATS,
+      ),
+    );
     setActiveChat((current) =>
       current?.id === summary.id ? { ...current, ...summary } : current,
     );
   }, []);
+
+  async function confirmDeleteChat() {
+    if (!chatToDelete || isDeletingChat) return;
+
+    setIsDeletingChat(true);
+    setDeleteChatError(undefined);
+
+    try {
+      const response = await fetch(`/api/chats/${encodeURIComponent(chatToDelete.id)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) throw new Error("Could not delete the conversation.");
+
+      setChats((current) => current.filter((chat) => chat.id !== chatToDelete.id));
+
+      if (activeChatRef.current?.id === chatToDelete.id) {
+        const draft = createDraft();
+        activeChatRef.current = draft;
+        setActiveChat(draft);
+        setChatLoadError(undefined);
+        if (window.location.pathname !== "/") {
+          window.history.pushState(null, "", "/");
+        }
+      }
+
+      setChatToDelete(undefined);
+    } catch (error) {
+      setDeleteChatError(
+        error instanceof Error ? error.message : "Could not delete the conversation.",
+      );
+    } finally {
+      setIsDeletingChat(false);
+    }
+  }
 
   return (
     <main className="flex h-svh w-full overflow-hidden bg-[#f7f7f7] text-[#242424]">
@@ -234,14 +294,12 @@ export function ChatApp() {
       ) : null}
 
       <aside
-        aria-hidden={sidebarCollapsed || workspace === "data" || undefined}
-        inert={sidebarCollapsed || workspace === "data" || undefined}
+        aria-hidden={sidebarCollapsed || undefined}
+        inert={sidebarCollapsed || undefined}
         className={cn(
           "fixed inset-y-0 left-0 z-30 w-[280px] shrink-0 overflow-hidden border-r border-[#e5e5e5] bg-[#f7f7f7] transition-[transform,width,border] duration-200 ease-out md:static md:translate-x-0",
           sidebarOpen ? "translate-x-0" : "-translate-x-full",
-          sidebarCollapsed || workspace === "data"
-            ? "md:w-0 md:border-r-0"
-            : "md:w-[280px]",
+          sidebarCollapsed ? "md:w-0 md:border-r-0" : "md:w-[280px]",
         )}
       >
         <div className="flex h-full w-[280px] flex-col">
@@ -280,17 +338,33 @@ export function ChatApp() {
             {chats.length > 0 ? (
               <div className="space-y-0.5">
                 {chats.map((chat) => (
-                  <button
-                    type="button"
+                  <div
                     key={chat.id}
-                    onClick={() => openChat(chat.id)}
                     className={cn(
-                      "flex h-9 w-full items-center rounded-lg px-3 text-left text-[14px] text-[#555] hover:bg-[#ebebeb] hover:text-[#242424]",
+                      "group relative flex h-9 w-full items-center rounded-lg",
                       activeChat?.id === chat.id && "bg-[#e7e7e7] text-[#242424]",
                     )}
                   >
-                    <span className="truncate">{chat.title}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => openChat(chat.id)}
+                      className="flex h-full min-w-0 flex-1 items-center rounded-lg px-3 pr-10 text-left text-[14px] text-[#555] hover:bg-[#ebebeb] hover:text-[#242424]"
+                    >
+                      <span className="truncate">{chat.title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete chat: ${chat.title}`}
+                      title="Delete chat"
+                      onClick={() => {
+                        setDeleteChatError(undefined);
+                        setChatToDelete(chat);
+                      }}
+                      className="absolute right-1 flex size-7 items-center justify-center rounded-md text-[#888] opacity-60 transition-[color,background-color,opacity] hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                    >
+                      <Trash2Icon className="size-3.5" strokeWidth={1.7} />
+                    </button>
+                  </div>
                 ))}
               </div>
             ) : (
@@ -314,7 +388,7 @@ export function ChatApp() {
           title="Toggle sidebar (⌘B)"
           className={cn(
             "absolute top-3 left-3 z-10 size-10 rounded-xl text-[#666] hover:bg-[#f0f0f0] hover:text-[#242424]",
-            (!sidebarCollapsed || workspace === "data") && "md:hidden",
+            !sidebarCollapsed && "md:hidden",
           )}
           aria-label="Toggle sidebar"
           aria-keyshortcuts="Meta+B Control+B"
@@ -327,37 +401,20 @@ export function ChatApp() {
         </Button>
 
         <header className="relative flex h-14 shrink-0 items-center justify-center border-b border-[#eeeeee] bg-white px-16">
-          <div
-            className="flex items-center rounded-lg border border-[#e8e8e8] bg-white p-1"
-            role="tablist"
-            aria-label="Workspace"
-          >
-            {(["chat", "data"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                role="tab"
-                aria-selected={workspace === item}
-                onClick={() => {
-                  setWorkspace(item);
-                  setSidebarOpen(false);
-                }}
-                className={cn(
-                  "min-w-16 rounded-md px-3 py-1.5 text-[14px] font-medium capitalize transition-colors",
-                  workspace === item
-                    ? "bg-[#242424] text-white"
-                    : "text-[#777] hover:text-[#242424]",
-                )}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
+          <WorkspaceSwitcher active="chat" />
+          {pathname === "/" ? (
+            <Link
+              href="/code"
+              aria-label="View source code"
+              title="View source code"
+              className="absolute right-3 flex size-8 items-center justify-center rounded-lg text-[#999] transition-colors hover:bg-[#f0f0f0] hover:text-[#242424]"
+            >
+              <Code2Icon className="size-4" strokeWidth={1.7} />
+            </Link>
+          ) : null}
         </header>
 
-        {workspace === "data" ? (
-          <DataExplorer />
-        ) : activeChat ? (
+        {activeChat ? (
           <ChatSession
             key={activeChat.id}
             chat={activeChat}
@@ -378,6 +435,49 @@ export function ChatApp() {
           </div>
         )}
       </section>
+
+      <Dialog
+        open={Boolean(chatToDelete)}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingChat) {
+            setChatToDelete(undefined);
+            setDeleteChatError(undefined);
+          }
+        }}
+      >
+        <DialogContent showCloseButton={!isDeletingChat}>
+          <DialogHeader>
+            <DialogTitle>Delete conversation?</DialogTitle>
+            <DialogDescription>
+              “{chatToDelete?.title}” and all of its messages will be permanently deleted.
+              This can’t be undone.
+            </DialogDescription>
+          </DialogHeader>
+          {deleteChatError ? (
+            <p role="alert" className="text-sm text-red-600">
+              {deleteChatError}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" disabled={isDeletingChat} />}>
+              Cancel
+            </DialogClose>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={isDeletingChat}
+              onClick={() => void confirmDeleteChat()}
+            >
+              {isDeletingChat ? (
+                <LoaderCircleIcon className="size-4 animate-spin" />
+              ) : (
+                <Trash2Icon className="size-4" />
+              )}
+              {isDeletingChat ? "Deleting…" : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

@@ -1,5 +1,7 @@
 import { DATA_SNAPSHOT_DATE, getDatabase, runReadOnlyQuery } from "@/agent/lib/database";
 
+export const runtime = "nodejs";
+
 type TableRecord = { readonly name: string };
 type CountRecord = { readonly count: number };
 type ColumnRecord = {
@@ -59,7 +61,7 @@ export async function POST(request: Request) {
     }
 
     const startedAt = performance.now();
-    const result = runReadOnlyQuery(`SELECT * FROM ${quoteIdentifier(table.name)}`, 100);
+    const result = await runReadOnlyQuery(`SELECT * FROM ${quoteIdentifier(table.name)}`, 100);
     return Response.json({
       ...result,
       dataSnapshotDate: DATA_SNAPSHOT_DATE,

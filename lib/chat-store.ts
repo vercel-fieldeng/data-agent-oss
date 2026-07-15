@@ -3,6 +3,10 @@ import "server-only";
 import { neon } from "@neondatabase/serverless";
 
 import type { ChatSummary, SavedChat } from "@/lib/chat-types";
+import {
+  deleteWebConversation,
+  syncWebConversation,
+} from "@/lib/conversation-store";
 
 type JsonObject = Record<string, unknown>;
 
@@ -75,7 +79,7 @@ export async function listChats(ownerId: string): Promise<readonly ChatSummary[]
      FROM compass_chats
      WHERE owner_id = $1
      ORDER BY updated_at DESC
-     LIMIT 50`,
+     LIMIT 15`,
     [ownerId],
   );
 
@@ -127,6 +131,15 @@ export async function createChat(input: {
     ],
   );
   const row = (rows as ChatRow[])[0];
+  if (row) {
+    await syncWebConversation({
+      chatId: input.id,
+      ownerId: input.ownerId,
+      title: input.title,
+      sessionId: sessionId(input.session),
+      messages: input.messages ?? [],
+    });
+  }
   return row ? toSavedChat(row) : undefined;
 }
 
@@ -164,6 +177,15 @@ export async function updateChat(
     ],
   );
   const row = (rows as ChatRow[])[0];
+  if (row && hasMessages) {
+    await syncWebConversation({
+      chatId: id,
+      ownerId,
+      title: hasTitle && update.title ? update.title : row.title,
+      sessionId: sessionId(hasSession ? update.session : row.session),
+      messages: update.messages ?? [],
+    });
+  }
   return row ? toSavedChat(row) : undefined;
 }
 
@@ -176,6 +198,9 @@ export async function deleteChat(ownerId: string, id: string): Promise<boolean> 
      RETURNING id`,
     [ownerId, id],
   );
+  if (rows.length > 0) {
+    await deleteWebConversation({ chatId: id, ownerId });
+  }
   return rows.length > 0;
 }
 
@@ -214,4 +239,9 @@ function isObject(value: unknown): value is JsonObject {
 
 function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+function sessionId(value: unknown): string | undefined {
+  if (!isObject(value)) return undefined;
+  return typeof value.sessionId === "string" ? value.sessionId : undefined;
 }
