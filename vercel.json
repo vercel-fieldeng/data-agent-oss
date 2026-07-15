@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/eve/v1/scheduled-report/monday-business-report",
+      "schedule": "0 16,17 * * 1"
+    }
+  ]
+}

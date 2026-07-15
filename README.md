@@ -1,18 +1,18 @@
 # Data Agent
 
-Data Agent is a text-to-SQL business analyst built as a compact, public Eve demo. Ask a question from the web UI, Slack, or WhatsApp; Data Agent resolves the business meaning through a typed semantic-discovery tool, runs read-only SQL against a realistic SaaS warehouse, validates the result, and produces a shareable report.
+Data Agent is a text-to-SQL business analyst built as a compact, public Eve demo. Ask a question from the web UI or Slack; Data Agent resolves the business meaning through a typed semantic-discovery tool, runs read-only SQL against a realistic SaaS warehouse, validates the result, and produces a shareable report.
 
-The analytics demo is self-contained: it seeds a deterministic, read-only SQLite database in-process. Web chat history is stored separately in Neon when `DATABASE_URL` is configured.
+The demo uses Neon for both the analytics warehouse and durable conversations. A deterministic SQLite image remains inside the network-denied Eve sandbox only so semantic discovery can inspect the same schema without receiving database credentials.
 
 ## What the demo shows
 
 | Eve capability | Data Agent implementation |
 | --- | --- |
 | Typed tools | `semantic_discovery`, `run_sql`, and `generate_report` with Zod inputs and controlled outputs |
-| Read-only controls | SQL is limited to read-only statements and report generation writes only to the session sandbox |
+| Read-only controls | Analytics SQL runs in a read-only Neon transaction with an isolated schema, statement timeout, and row limit |
 | Semantic layer | `semantic_discovery` wraps Eve's Bash tool and freely explores the seeded database workspace and authored semantic files |
 | Skills | Focused revenue, retention, customer-health, and go-to-market methods load only when relevant |
-| Channels | Same agent over the Eve web channel, Slack, and Twilio/WhatsApp |
+| Channels | Same agent over the Eve web channel and Slack; the Twilio/WhatsApp adapter is scaffolded for a future demo |
 | Schedules | A Monday business-health digest can proactively post to Slack |
 | Evals | Core analysis workflows and tool use live under `evals/` |
 
@@ -48,6 +48,8 @@ Prerequisites: Node 24 and pnpm.
 ```bash
 pnpm install
 pnpm exec eve link # or set AI_GATEWAY_API_KEY
+cp .env.example .env.local # add DATABASE_URL
+pnpm db:migrate
 pnpm dev
 ```
 
@@ -61,61 +63,107 @@ Open [http://localhost:3000](http://localhost:3000). Good first prompts:
 
 The fourth prompt demonstrates report generation from verified query results.
 
-## Chat history with Neon
+## Neon analytics and conversation storage
 
-SQLite is a good fit for the seeded analytics warehouse because Data Agent rebuilds the same read-only dataset on each cold start. It is not used for durable chat writes on Vercel. Add a Neon connection string to store the conversation list, Eve event log, rendered messages, and complete continuation cursor:
+Add the Neon connection string as a secret environment variable. It is never committed to this public repository:
 
 ```dotenv
 DATABASE_URL=postgresql://user:password@host/database?sslmode=require
 ```
 
-The first chat API request creates the `compass_chats` table and its owner/update index. No separate migration command is needed for this demo. Until `DATABASE_URL` is present, the app remains usable and labels history as unsaved in the sidebar.
-
-Anonymous demo chats are scoped with a random, HTTP-only browser cookie. Before using real customer data, replace that visitor boundary and the public Eve channel with your authentication provider.
-
-## Optional Slack setup
-
-Data Agent uses Vercel Connect for Slack credentials. Create and attach a Connect client, then set its ID and a destination channel:
+Initialize or update the deterministic warehouse explicitly after connecting a new database:
 
 ```bash
-vercel connect create slack --triggers
-vercel connect detach <connect-id> --yes
-vercel connect attach <connect-id> --triggers --trigger-path /eve/v1/slack --yes
+pnpm db:migrate
 ```
 
-```dotenv
-COMPASS_SLACK_CONNECT_ID=slack/compass
-COMPASS_SLACK_DIGEST_CHANNEL_ID=C0123ABC
-```
+The migration is idempotent. It creates an isolated `analytics` schema, loads 19,242 synthetic rows across 20 tables, and records the seed version. `run_sql` lazily runs the same check before its first query, so a missed deploy-time migration self-heals. Agent-generated SQL can only use the analytics schema; the public chat tables are rejected by the tool before execution.
 
-Slack mentions and DMs use the same analysis flow.
+Conversation storage has two complementary forms:
 
-To exercise the weekly schedule immediately in development:
+- `compass_chats` keeps the complete Eve event log, rendered `messages JSONB` array, and continuation cursor as a resumable web-chat checkpoint.
+- `compass_conversations` and `compass_messages` keep one row per conversation/message. Each canonical message payload is stored in `content JSONB`; relational identifiers provide ordering, channel filtering, and idempotent Slack retry handling.
+
+Web snapshots reconcile their normalized rows on every completed turn. Slack mentions, DMs, and assistant replies upsert by Slack message timestamp, so connector retries do not duplicate messages. Deleting a web chat also deletes its normalized messages.
+
+Anonymous demo chats are scoped with a random, HTTP-only browser cookie. Before using real customer data, replace that visitor boundary and the public Eve channel with your authentication provider, and define retention/deletion rules for stored message content.
+
+## Slack setup
+
+Data Agent uses Vercel Connect for Slack credentials and verified webhook forwarding. The frictionless internal-demo path requires at least the Member role on the Vercel team and only the connector's default auto-approved Slack scopes. Do not add message search or broader workspace-data scopes for this demo.
+
+From this linked repository, create the Slack connector:
 
 ```bash
-curl -X POST http://localhost:3000/eve/v1/dev/schedules/weekly_business_digest
+vercel connect create slack --name data-agent-demo --triggers
 ```
 
-Production runs it Mondays at `16:00 UTC` (09:00 Pacific during daylight saving time). If `COMPASS_SLACK_DIGEST_CHANNEL_ID` is unset, the schedule safely does nothing.
+In the authorization page, select the **Vercel** Slack workspace, keep the default scopes, and create the connector. Copy the exact UID returned by the CLI; it should be `slack/data-agent-demo` unless the name had to change.
 
-## Optional WhatsApp setup
+The create command initially uses Vercel Connect's default trigger path. Reattach the connector to Eve's Slack route for Production:
 
-The WhatsApp adapter uses Eve's Twilio channel at:
+```bash
+vercel connect detach slack/data-agent-demo --project data-agent-oss --yes
+vercel connect attach slack/data-agent-demo \
+  --project data-agent-oss \
+  --environment production \
+  --triggers \
+  --trigger-path /eve/v1/slack \
+  --yes
+```
+
+Add the non-secret connector UID to the Production environment and deploy:
+
+```bash
+vercel env add COMPASS_SLACK_CONNECT_ID production \
+  --value slack/data-agent-demo \
+  --no-sensitive \
+  --yes
+VERCEL_USE_EXPERIMENTAL_FRAMEWORKS=1 vercel deploy --prod
+```
+
+Invite `@data-agent-demo` to a test channel and mention it with a business question. Replies stay in the Slack thread, and subsequent mentions inject only messages since the agent's previous reply. Direct messages use the same analysis flow.
+
+If the app does not reply, confirm that `vercel connect list` shows the connector on `data-agent-oss`, `vercel env ls` includes `COMPASS_SLACK_CONNECT_ID` for Production, and the trigger destination is `/eve/v1/slack`. If Slack requests manual approval, remove any non-default scopes and recreate the connector through the frictionless path.
+
+### Scheduled Monday report
+
+The weekly schedule posts a clearly labeled **Monday Business Report** at 09:00 Pacific time. It handles both PST and daylight saving time, summarizes the latest four complete weeks against the preceding four, labels the output as an automated weekly update, and states the synthetic dataset's latest available date.
+
+The project-level Vercel Cron in `vercel.json` calls a secret-protected Eve channel route, which hands the durable report run to the existing Slack channel. `CRON_SECRET` is sensitive; Vercel sends it as a bearer token on scheduled requests. `COMPASS_SLACK_DIGEST_CHANNEL_ID` is only a destination identifier and is not sensitive.
+
+Invite `@data-agent-demo` to the destination channel, then copy the channel ID from **Channel details → About → Copy channel ID**. It starts with `C`. Add that non-secret ID to Production and redeploy so the new deployment receives it:
+
+```bash
+vercel env add COMPASS_SLACK_DIGEST_CHANNEL_ID production \
+  --value C0123ABC \
+  --no-sensitive \
+  --yes
+vercel env add CRON_SECRET production
+VERCEL_USE_EXPERIMENTAL_FRAMEWORKS=1 vercel deploy --prod
+```
+
+Leaving `COMPASS_SLACK_DIGEST_CHANNEL_ID` unset makes the schedule a safe no-op. After deployment, confirm its registration under **Vercel project → Settings → Cron Jobs** and execution history under **Observability → Cron Jobs**.
+
+Vercel calls the route at both possible UTC equivalents of 09:00 Pacific. The Eve route posts only when `America/Los_Angeles` local time is Monday at 09:00, so exactly one invocation sends the report across both standard and daylight saving time.
+
+To exercise the protected route immediately, use the authenticated `force=1` override. It is still protected by `CRON_SECRET`:
+
+```bash
+curl \
+  -H "Authorization: Bearer $CRON_SECRET" \
+  "http://localhost:3000/eve/v1/scheduled-report/monday-business-report?force=1"
+```
+
+## WhatsApp (coming soon)
+
+The WhatsApp adapter remains scaffolded on Eve's Twilio channel at:
 
 ```text
 POST /eve/v1/whatsapp/messages
 ```
 
-Configure a Twilio WhatsApp sender and set:
-
-```dotenv
-TWILIO_ACCOUNT_SID=AC...
-TWILIO_AUTH_TOKEN=...
-COMPASS_TWILIO_FROM=whatsapp:+14155238886
-COMPASS_TWILIO_ALLOW_FROM=whatsapp:+15551234567
-```
-
-Multiple allowed senders can be comma-separated.
+WhatsApp is not part of the current demo. Leave the Twilio environment variables unset; sender onboarding and end-to-end validation will be completed in a later launch.
 
 ## Verify and evaluate
 
@@ -137,10 +185,10 @@ agent/
 ├── instructions.md
 ├── channels/
 │   ├── eve.ts
+│   ├── scheduled-report.ts
 │   ├── slack.ts
 │   └── whatsapp.ts
 ├── lib/database.ts
-├── schedules/weekly_business_digest.ts
 ├── sandbox/
 │   ├── sandbox.ts
 │   └── workspace/       # seeded semantic layer and discovery helper
@@ -158,10 +206,10 @@ app/
 ├── api/chats/       # Neon-backed chat/session routes
 └── page.tsx         # Minimal chat UI and recent-session sidebar
 lib/
-├── chat-store.ts    # Neon schema and queries
+├── chat-store.ts    # Eve web-chat checkpoints in Neon
+├── conversation-store.ts # normalized web/Slack messages with JSONB payloads
 └── chat-types.ts
+scripts/
+└── migrate-neon.mts # idempotent synthetic warehouse migration
+vercel.json           # Monday 09:00 Pacific cron registration
 ```
-
-## Moving the analytics warehouse to Neon later
-
-Keep the `run_sql` tool contract and replace `agent/lib/database.ts` with a Neon read-only connection. Use a database role that cannot mutate data, and enforce a statement timeout and row limit. Update `semantic_discovery` from the same reviewed migration so database credentials and live schema access never need to enter the model context.

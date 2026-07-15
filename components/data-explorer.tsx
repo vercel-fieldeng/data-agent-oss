@@ -3,6 +3,7 @@
 import { DatabaseIcon, SearchIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { DataExplorerSkeleton } from "@/components/data-explorer-skeleton";
 import { cn } from "@/lib/utils";
 
 type ColumnMeta = {
@@ -46,6 +47,7 @@ export function DataExplorer() {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     setIsLoading(true);
+    setPreview(undefined);
     setPreviewError(undefined);
 
     try {
@@ -54,9 +56,12 @@ export function DataExplorer() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ table }),
       });
-      const payload = (await response.json()) as TablePreview | { readonly error: string };
-      if (!response.ok || "error" in payload) {
-        throw new Error("error" in payload ? payload.error : "Could not load this table.");
+      const payload: unknown = await response.json();
+      if (!response.ok) {
+        throw new Error(responseError(payload) ?? "Could not load this table.");
+      }
+      if (!isTablePreview(payload)) {
+        throw new Error("The table preview returned an invalid response.");
       }
       if (requestIdRef.current === requestId) setPreview(payload);
     } catch (error) {
@@ -105,6 +110,8 @@ export function DataExplorer() {
     setSelectedTable(table.name);
     void loadTable(table.name);
   }
+
+  if (!schema && !schemaError) return <DataExplorerSkeleton />;
 
   return (
     <div className="grid min-h-0 flex-1 overflow-hidden bg-white lg:grid-cols-[280px_minmax(0,1fr)]">
@@ -159,7 +166,7 @@ export function DataExplorer() {
             </nav>
           </aside>
 
-          <section className="flex min-h-[420px] min-w-0 flex-col">
+          <section className="flex min-h-[420px] min-w-0 flex-col" aria-busy={isLoading}>
             <div className="flex min-h-20 shrink-0 items-center justify-between gap-6 border-b border-[#e9e9e9] px-5 py-4 sm:px-6">
               <div className="min-w-0">
                 <h2 className="truncate text-[15px] font-medium text-[#242424]">
@@ -171,17 +178,26 @@ export function DataExplorer() {
                   </p>
                 ) : null}
               </div>
-              {preview && activeTable && preview.rows.length < activeTable.rowCount ? (
+              {!isLoading && preview && activeTable && preview.rows.length < activeTable.rowCount ? (
                 <p className="shrink-0 text-[11px] text-[#999]">Showing first {preview.rows.length}</p>
               ) : null}
             </div>
 
             {previewError ? (
-              <div className="m-6 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-[12px] leading-5 text-red-700">
-                {previewError}
+              <div className="m-6 flex items-center justify-between gap-4 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-[12px] leading-5 text-red-700">
+                <span>{previewError}</span>
+                {activeTable ? (
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-lg border border-red-200 bg-white px-3 py-1.5 font-medium text-red-700 transition-colors hover:bg-red-100"
+                    onClick={() => void loadTable(activeTable.name)}
+                  >
+                    Try again
+                  </button>
+                ) : null}
               </div>
             ) : !preview || isLoading ? (
-              <div className="flex flex-1 items-center justify-center text-[12px] text-[#aaa]">Loading table…</div>
+              <TablePreviewSkeleton columns={activeTable?.columns ?? []} />
             ) : preview.rows.length === 0 ? (
               <div className="flex flex-1 items-center justify-center text-[12px] text-[#aaa]">This table is empty.</div>
             ) : (
@@ -238,4 +254,74 @@ function formatSnapshotDate(value: string | undefined): string {
 function formatCell(value: QueryValue | undefined): string {
   if (value === null || value === undefined) return "null";
   return typeof value === "number" ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value) : value;
+}
+
+function TablePreviewSkeleton({ columns }: { readonly columns: readonly ColumnMeta[] }) {
+  const visibleColumns =
+    columns.length > 0
+      ? columns.map((column) => column.name)
+      : ["id", "name", "status", "created_at", "updated_at"];
+
+  return (
+    <div className="min-h-0 flex-1 overflow-hidden" role="status" aria-label="Loading table preview">
+      <span className="sr-only">Loading table preview</span>
+      <div className="h-full overflow-hidden">
+        <table className="w-max min-w-full border-separate border-spacing-0 text-left">
+          <thead className="bg-[#f8f8f8]">
+            <tr>
+              {visibleColumns.map((column) => (
+                <th
+                  key={column}
+                  scope="col"
+                  className="border-b border-[#e9e9e9] px-5 py-3.5 text-[12px] font-medium whitespace-nowrap text-[#777]"
+                >
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody aria-hidden="true">
+            {Array.from({ length: 9 }, (_, rowIndex) => (
+              <tr key={rowIndex}>
+                {visibleColumns.map((column, columnIndex) => (
+                  <td key={column} className="border-b border-[#f0f0f0] px-5 py-[17px]">
+                    <div
+                      className={cn(
+                        "h-3 animate-pulse rounded-full bg-[#ececec]",
+                        columnIndex % 3 === 0
+                          ? "w-16"
+                          : columnIndex % 3 === 1
+                            ? "w-28"
+                            : "w-20",
+                      )}
+                    />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function isTablePreview(value: unknown): value is TablePreview {
+  if (!isRecord(value)) return false;
+  return (
+    Array.isArray(value.columns) &&
+    value.columns.every((column) => typeof column === "string") &&
+    Array.isArray(value.rows) &&
+    value.rows.every(isRecord) &&
+    typeof value.rowCount === "number" &&
+    typeof value.truncated === "boolean"
+  );
+}
+
+function responseError(value: unknown): string | undefined {
+  return isRecord(value) && typeof value.error === "string" ? value.error : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
